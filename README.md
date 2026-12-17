@@ -9,11 +9,19 @@ raw counts, which is why this sits on RDIMR (`rawdata_h5ad`) and not on PCA
 `filtered_featureids`: every gene FILT kept, no HVG selection, because BiPCA
 needs the noise-dominated genes to place the MP edge.
 
-    python pca.py --output_dir out --name be1 \
-      --rawdata_h5ad be1.h5ad --filtered_cellids be1_cellids.txt.gz \
-      --filtered_featureids be1_featureids.txt.gz --random_seed 42
+Arguments are parsed with [obkit](https://github.com/omnibenchmark/obkit),
+omnibenchmark api 0.8.0. Inputs come from the RDIMR stage schema, output paths
+from `--output id=PATH`, and every param is required (the plan passes them all):
 
-Emits `{name}_embedding.tsv`, `{name}_loadings.tsv` and `{name}_bipca.json`
+    python pca.py \
+      --rawdata_h5ad be1.h5ad --filtered_cellids be1_cellids.txt.gz \
+      --filtered_featureids be1_featureids.txt.gz \
+      --random_seed 42 --n_iter 2000 --sinkhorn_tol 1e-5 \
+      --min_gene_cells 10 --k_max 200 \
+      --output embedding_tsv=out/rd_bipca_embedding.tsv \
+      --output loadings_tsv=out/rd_bipca_loadings.tsv
+
+Emits `embedding_tsv`, `loadings_tsv` and `bipca.json` next to `embedding_tsv`
 (diagnostics; not a declared stage output).
 
 ## k is derived
@@ -26,7 +34,7 @@ metrics still do not report the k found.
 
 ## Measured on be1
 
-RDIMR wiring (every FILT gene), omni, 4 threads, `--random_seed 42`, defaults:
+RDIMR wiring (every FILT gene), omni, 4 threads, `--random_seed 42`, the plan values above:
 1715 cells x 18896 genes; `--min_gene_cells 10` dropped 2346, leaving 16550.
 Sinkhorn **converged** after 20 iterations, sigma 0.935, q 0.845,
 **`mp_rank=32`**. 2m04s wall, 1.8 GB peak RSS.
@@ -41,7 +49,7 @@ on counts vs. none) and different input (counts vs. log-normalized).
 ## Gotchas
 
 - BiPCA's Sinkhorn emits **NaN, not an exception**, on near-empty columns. The
-  `--min_gene_cells` guard (default 10) drops them up front; the run aborts on
+  `--min_gene_cells` guard (plan value 10) drops them up front; the run aborts on
   any non-finite output and names the flag. 50 was needed at n=14000 cells.
 - Only BiPCA's `quadratic` variance estimator is used. `binomial` models each
   entry as Binomial(n, p) with a known per-entry trial count (`read_counts`,

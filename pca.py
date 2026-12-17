@@ -13,9 +13,13 @@ place the MP edge, so feeding it a FEAT subset would undercut the method.
 
 Outputs
 -------
-{output_dir}/{name}_embedding.tsv    cell_id  PC1..PCk   (U * shrunk S)
-{output_dir}/{name}_loadings.tsv     gene_id  PC1..PCk   (V, unit norm)
-{output_dir}/{name}_bipca.json       mp_rank, q, KS, shapes  (diagnostics, not a stage output)
+embedding_tsv   cell_id  PC1..PCk   (U * shrunk S)
+loadings_tsv    gene_id  PC1..PCk   (V, unit norm)
+bipca.json      mp_rank, q, KS, shapes  (diagnostics, not a stage output;
+                written next to embedding_tsv)
+
+Output paths come from --output embedding_tsv=PATH --output loadings_tsv=PATH
+(omnibenchmark api 0.8).
 
 k is derived, not requested
 ---------------------------
@@ -27,7 +31,6 @@ not the answer). Same convention as pc-rmt-spca.
 
 from __future__ import annotations
 
-import argparse
 import gzip
 import json
 import sys
@@ -36,29 +39,30 @@ from pathlib import Path
 import anndata as ad
 import numpy as np
 import scipy.sparse as sp
-
-sys.path.insert(0, str(Path(__file__).parent / "src"))  # vendored `common` package
-from common import cli  # noqa: E402
+from obkit import cli
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="BiPCA biwhitened PCA module")
-    cli.add_base_args(p)             # --output_dir, --name
-    cli.add_stage_args(p, "RDIMR")   # --rawdata_h5ad, --filtered_cellids, --filtered_featureids
-    p.add_argument("--random_seed", type=int, required=True, help="random seed")
-    p.add_argument("--n_iter", type=int, default=2000, help="Sinkhorn iteration cap")
-    p.add_argument("--sinkhorn_tol", type=float, default=1e-5, help="Sinkhorn tolerance")
-    p.add_argument("--min_gene_cells", type=int, default=10,
-                   help="drop genes expressed in fewer cells than this. BiPCA's Sinkhorn "
-                        "divides by squared column scalings and emits NaN on near-empty "
-                        "columns; 50 was needed at n=14000 cells. Raise it if the run "
-                        "aborts on NaN")
+    # Inputs from the RDIMR stage schema (--rawdata_h5ad, --filtered_cellids,
+    # --filtered_featureids). Params have no defaults: the plan passes all of them.
+    #   random_seed     BiPCA seed
+    #   n_iter          Sinkhorn iteration cap
+    #   sinkhorn_tol    Sinkhorn tolerance
+    #   min_gene_cells  drop genes expressed in fewer cells than this. BiPCA's
+    #                   Sinkhorn divides by squared column scalings and emits NaN on
+    #                   near-empty columns; 50 was needed at n=14000 cells. Raise it
+    #                   if the run aborts on NaN
+    #   k_max           singular vectors to compute. NOT a target: k is still
+    #                   mp_rank, and the run fails if mp_rank saturates this
     # ponytail: no --n_components. mp_rank IS the output; k_max only bounds the
     # SVD, and saturating it aborts rather than publishing the ceiling as a rank.
-    p.add_argument("--k_max", type=int, default=200,
-                   help="singular vectors to compute. NOT a target: k is still mp_rank. "
-                        "The run fails if mp_rank saturates this")
-    return p.parse_args()
+    return (
+        cli.schema("src/common/schema/RDIMR.json")
+        .params(random_seed=int, n_iter=int, sinkhorn_tol=float,
+                min_gene_cells=int, k_max=int)
+        .outputs("embedding_tsv", "loadings_tsv")
+        .parse()
+    )
 
 
 def _np(x):
@@ -110,8 +114,14 @@ def write_tsv(path, matrix, row_ids, row_label):
 def main():
     args = parse_args()
     print(f"Full command: {' '.join(sys.argv)}")
-    out = Path(args.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    for k, v in vars(args).items():
+        if k != "outputs":
+            print(f"  {k}: {v}")
+    for oid, path in args.outputs.items():
+        print(f"  output {oid}: {path}")
+    emb_out = args.outputs["embedding_tsv"]
+    load_out = args.outputs["loadings_tsv"]
+    diag_out = emb_out.parent / "bipca.json"
 
     cell_ids = read_ids(args.filtered_cellids)
     gene_ids = read_ids(args.filtered_featureids)
@@ -166,10 +176,10 @@ def main():
         sys.exit(f"error: shape mismatch -- scores {scores.shape} / loadings "
                  f"{loadings.shape} vs {len(cell_ids)} cells x {len(gene_ids)} genes, k={k}")
 
-    write_tsv(out / f"{args.name}_embedding.tsv", scores, cell_ids, "cell_id")
-    write_tsv(out / f"{args.name}_loadings.tsv", loadings, gene_ids, "gene_id")
-    (out / f"{args.name}_bipca.json").write_text(json.dumps(diag, indent=2))
-    print(f"  wrote: {out}/{args.name}_{{embedding,loadings}}.tsv + _bipca.json")
+    write_tsv(emb_out, scores, cell_ids, "cell_id")
+    write_tsv(load_out, loadings, gene_ids, "gene_id")
+    diag_out.write_text(json.dumps(diag, indent=2))
+    print(f"  wrote: {emb_out}, {load_out}, {diag_out}")
 
 
 if __name__ == "__main__":
