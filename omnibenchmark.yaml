@@ -4,16 +4,16 @@ entrypoints:
   default: pca.py
   pca: pca.py
 
-# Pointed to shared CLI helper code
+# Boilerplate `sync` source (stage schemas; the CLI itself is obkit)
 templates:
   repo: https://github.com/omni-scrna/boilerplate
-  ref: main
+  ref: api-0.8.0       # --output id=PATH (api 0.8); back to main once merged
   lang: python
 
 # Benchmark(s) that this module plugs into; `sync` vendors each one's schema/ dir
-# into src/common/schema/.
+# into src/common/schema/. Tracking the api-0.8.0 plan branch for now.
 benchmarks:
   - name: split-stages
     repo: https://github.com/omni-scrna/split-stages-plan
     plan: benchmark_conda.yaml
-    ref: main
+    ref: api-0.8.0
